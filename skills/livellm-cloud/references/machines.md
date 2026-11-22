@@ -99,18 +99,18 @@ quarter; dedicated in pairs where the cores have 2 threads, each counting as
 `{"desktop": {"dedicatedCores": true}}` applies at once and restarts it (ask
 the user first).
 
-**A GPU or a USB controller.** `"devices": ["rtx5090"]` gives the machine one
-of the cluster's own devices, passed through to it. `python3 scripts/llc.py
-devices` lists the ones this workspace's machines may have: `id` (what
-`devices` names), `label`, `kind` (`gpu` or `usb`), how many the cluster has
+**A USB controller or device.** `"devices": ["station-usb"]` gives the machine
+one of the cluster's own USB devices, passed through to it. `python3
+scripts/llc.py devices` lists the ones this workspace's machines may have:
+`id` (what `devices` names), `label`, `kind` (`usb`), how many the cluster has
 (`total`) and has `free`, and which of this workspace's machines have one
 (`here`). A device belongs to one machine at a time, and the machine runs on
 the server that has it, so ask the user before giving one. A set takes them in
-the machine's block (`{"vm": {"devices": ["rtx5090"]}}`); `[]` takes them all
+the machine's block (`{"vm": {"devices": ["station-usb"]}}`); `[]` takes them all
 off, and one that leaves them out keeps them. They change at the machine's
-next restart (ask the user before `restart`). Where LiveLLM rents GPUs, a GPU
-is rented first and given with `gpu` instead (a GPU in `devices` without a
-rental is 409 `gpu_not_rented`): `references/gpus.md`.
+next restart (ask the user before `restart`). A GPU is never a device: a
+machine gets one of the workspace's GPUs with `gpu` (a GPU named in `devices`
+is 422 `gpu_not_a_device`): `references/gpus.md`.
 
 **Its time zone.** `"timeZone": "Europe/Berlin"` (an IANA name) sets the
 machine's time zone when it is made; left out, it gets the cluster's. After
@@ -307,19 +307,31 @@ backups (a count, 1 to 100):
 ## Ports published together
 
 A machine's own `tcp` and `udp` ports are each published at a number LiveLLM
-picks. When a program works its ports out from one (Moonlight with Sunshine
-or Apollo, Steam Remote Play) or needs a range (passive FTP, SIP), put them in
-a group, `"portGroups"` in the create file or a set's `vm` block:
+picks. When a program needs several ports at fixed gaps, or a range (passive
+FTP, SIP), put them in a group, `"portGroups"` in the create file or a set's
+`vm` block:
 
 ```json
 "portGroups": [
-  { "name": "stream", "allowCIDRs": ["203.0.113.7/32"], "ports": [
-      {"port": 47984}, {"port": 47989}, {"port": 48010},
-      {"port": 47998, "udp": true}, {"port": 47999, "udp": true},
-      {"port": 48000, "udp": true}, {"port": 48002, "udp": true}] },
+  { "name": "stream", "mirrored": true, "count": 27, "tcp": true, "udp": true,
+    "allowCIDRs": ["203.0.113.7/32"] },
   { "name": "ftp", "mirrored": true, "count": 10 }
 ]
 ```
+
+**Game streaming (Moonlight with Sunshine or Apollo).** Use a mirrored group of
+27, TCP and UDP, as above: the server tells Moonlight its own port numbers when
+a stream starts, so they must be the same inside and out. Its ports are its
+base port minus 5 to plus 21, so once `connect` shows the group's numbers (say
+30001-30027), set the server's base port (Configuration, Network, Port) to the
+first number plus 5 (30006) and restart it; the user adds the PC in Moonlight
+as the machine's host and that port (`host:30006`). Streaming needs the
+desktop on the machine's own screen: if the user is signed in over Remote
+Desktop, the stream fails until that session returns to the console
+(`tscon %sessionname% /dest:console`, as administrator). With no monitor on
+the GPU, the server's virtual display must be the only display while
+streaming (Sunshine and Apollo: `dd_configuration_option =
+ensure_only_display` in its config).
 
 A group keeps its ports' numbers inside the machine and is published at those
 numbers plus one offset LiveLLM picks, so the gaps between them stay (a port
@@ -332,8 +344,7 @@ machine publishes at most 64 ports, SSH and its groups included.
 
 `python3 scripts/llc.py connect ID` lists where each one is published:
 `portGroups[].ports[]` has `port` (inside), `published` and `address`. Give
-the user those addresses: for Moonlight, the machine's host with the published
-number of 47989. A group's offset stays for its life; a port added to it later
+the user those addresses. A group's offset stays for its life; a port added to it later
 that can't take the same offset is refused. A set that leaves `portGroups` out
 keeps them, and `[]` removes them all.
 

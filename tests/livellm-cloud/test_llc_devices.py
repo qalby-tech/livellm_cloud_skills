@@ -28,12 +28,12 @@ spec = importlib.util.spec_from_file_location("llc", SCRIPT)
 llc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(llc)
 
-DEVICES = {"devices": [{"id": "rtx5090", "label": "NVIDIA RTX 5090", "kind": "gpu", "total": 1, "free": 0, "here": ["box"]},
+DEVICES = {"devices": [{"id": "usb-2", "label": "The front USB ports", "kind": "usb", "total": 1, "free": 0, "here": ["box"]},
                        {"id": "usb-1", "label": "USB controller", "kind": "usb", "total": 1, "free": 1,
                         "here": []}]}
 
 WORKSPACE = {"spec": {"workloads": [
-    {"id": "box", "type": "vm-windows", "vm": {"cpus": 4, "devices": ["rtx5090"], "portGroups": [
+    {"id": "box", "type": "vm-windows", "vm": {"cpus": 4, "devices": ["usb-2"], "portGroups": [
         {"name": "stream", "offset": -10000, "ports": [{"port": 47984, "tcp": True}, {"port": 47998, "udp": True},
                                                       {"port": 48010, "tcp": True, "udp": True}]},
         {"name": "ftp", "mirrored": True, "count": 2, "allowCIDRs": ["198.51.100.0/24"],

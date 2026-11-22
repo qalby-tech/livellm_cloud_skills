@@ -455,21 +455,14 @@ class Attach(Stand):
         self.assertIn("gpu-remove-card", problem.next)
         self.assertIn("only if they agree", problem.next)
 
-    def test_a_gpu_in_devices_without_a_rental(self):
-        self.use((409, {"error": "trainer: rent a GPU for this machine first.", "code": "gpu_not_rented"}))
+    def test_a_gpu_named_in_devices(self):
+        self.use((422, {"error": "A machine gets its GPU from gpu (one of the workspace's GPUs), not from devices.",
+                        "code": "gpu_not_a_device"}))
         _, problem = self.run_llc(llc.set_settings, id="trainer", json=self.write({"vm": {"devices": ["rtx5090"]}}),
                                   yes=True)
         self.assertEqual(problem.code, llc.EXIT_USER)
-        self.assertIn("gpu-rent", problem.next)
-        self.assertIn("price", problem.next)
-
-    def test_a_gpu_set_by_an_administrator_is_not_rented(self):
-        self.use((409, {"error": "trainer: set this GPU to Machines first.", "code": "gpu_not_rented"}))
-        _, problem = self.run_llc(llc.set_settings, id="trainer", json=self.write({"vm": {"devices": ["rtx5090"]}}),
-                                  yes=True)
-        self.assertEqual(problem.code, llc.EXIT_USER)
-        self.assertIn("aren't rented", problem.next)
-        self.assertNotIn("gpu-rent", problem.next)
+        self.assertIn("take it out of devices", problem.next)
+        self.assertIn("llc.py gpus", problem.next)
 
     def test_a_machine_create_carries_the_gpu(self):
         fake = self.use((201, {}))

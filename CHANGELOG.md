@@ -5,6 +5,17 @@ every changed skill's `SKILL.md` together, add an entry below, then tag
 `vX.Y.Z`. CI checks the skills and attaches a zip of each one to the release.
 Claude Code users get the update only when the version changes.
 
+## Unreleased
+
+- Devices are USB only: a machine's GPU is its `gpu` field. A GPU named in
+  `devices` is refused (422 `gpu_not_a_device`), and the script says how to
+  give it with `gpu` instead; `gpu_not_rented` is gone.
+- Game streaming: Moonlight with Sunshine or Apollo takes a mirrored port
+  group of 27 (TCP and UDP) with the server's base port set to the group's
+  first number plus 5, because the server tells Moonlight its own port
+  numbers when a stream starts. Also: return a Remote Desktop session to the
+  console before streaming, and make the virtual display the only display.
+
 ## 1.22.0
 
 - A machine's NVIDIA driver: `llc.py gpu-driver ID` (working, installing,

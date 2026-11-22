@@ -9,7 +9,7 @@ code: 2 the user must act, 3 not ready yet, 4 busy, 1 anything else.
     llc.py ls [--type TYPE]
     llc.py hosts                               (where resources can run: ids, regions, free room)
     llc.py cores                               (dedicated cores: the clock speeds there are, their CPU model, what fits)
-    llc.py devices                             (the devices a machine can be given: a GPU, a USB controller)
+    llc.py devices                             (the USB devices a machine can be given: a controller, one device)
     llc.py create TYPE --json FILE --yes
     llc.py create browser --json FILE --engine chrome|camoufox --yes
     llc.py create apps --json FILE --yes       (several apps and their databases, linked)
@@ -708,14 +708,10 @@ def gpu_code_problem(status, code, message):
                            EXIT_USER, status)
         return Problem(message, "the GPU is getting ready (llc.py gpus shows its phase): wait a minute and try again",
                        EXIT_NOT_READY, status)
-    if code == "gpu_not_rented" and status == 409:
-        if "set this gpu to machines" in message.lower():
-            return Problem(message, "GPUs here aren't rented: an administrator sets each one for machines or apps; tell "
-                           "the user, and stop (llc.py gpus lists the GPUs the workspace has, and gpu names one of them)",
-                           EXIT_USER, status)
-        return Problem(message, "a GPU named in the machine's devices needs a rental here: ask the user, saying the "
-                       "price from llc.py gpu-models, then rent one for machines (llc.py gpu-rent) and give it to the "
-                       "machine with its gpu field instead of devices", EXIT_USER, status)
+    if code == "gpu_not_a_device" and status == 422:
+        return Problem(message, "a machine's GPU is its gpu field, never a device: take it out of devices, then give "
+                       "the machine one of the workspace's GPUs with gpu (llc.py gpus lists them; where GPUs are "
+                       "rented and none fits, ask the user before llc.py gpu-rent)", EXIT_USER, status)
     if code == "gpu_not_offered" and status in (403, 409):
         return Problem(message, "this GPU can't be rented here (a model with no price yet, or a workspace GPUs can't "
                        "be rented for): tell the user, and stop; llc.py gpu-models shows the models with a price",
@@ -1340,7 +1336,7 @@ def cores(_args):
 
 
 def devices(_args):
-    """The cluster's devices (a GPU, a USB controller) a machine of this
+    """The cluster's USB devices (a controller, one device) a machine of this
     workspace may be given ("devices"): how many the cluster has, how many are
     free, and this workspace's machines that have one, as the platform
     answers."""

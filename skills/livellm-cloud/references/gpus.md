@@ -104,9 +104,8 @@ A set that leaves `gpu` out keeps it; `""` takes it off. A machine with a GPU
 runs on its GPU's server (one machine at a time), so a placement elsewhere is
 refused (422 `gpu_server`), and it starts only once every GPU of its cluster
 is ready (409 `gpu_not_ready`: wait). A running machine that gets one may
-need a restart (`restartHint`; ask the user first). Where GPUs are rented, a
-GPU in a machine's `devices` is refused until it is rented (409
-`gpu_not_rented`): rent one and use `gpu` instead.
+need a restart (`restartHint`; ask the user first). A GPU is never one of a
+machine's `devices` (422 `gpu_not_a_device`): `gpu` is the only way.
 
 ## Change, extend, release
 
