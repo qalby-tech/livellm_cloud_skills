@@ -518,7 +518,9 @@ but its Remote Desktop (3389) isn't published from outside: only turning
 Public on publishes it. `public ID` and `connect` say so in `remoteDesktop`,
 and `--on` answers `already` for it. To publish it, with the user's agreement
 (and what Off gives up, above): `public ID --off --yes`, then `public ID --on
---yes`. Where `publicSwitch` is false it can't be published yet.
+--yes`. Where `publicSwitch` is false it can't be published yet. Just after
+On, `remoteDesktop` may still show while its port is given: look again in a
+minute, and never turn it off and on again for it.
 
 **Turning it on with no networks named lets everyone in** (`0.0.0.0/0`): a
 create with `"public": true`, or off to on, while `allowCIDRs` is empty. The

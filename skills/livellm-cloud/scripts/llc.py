@@ -1309,13 +1309,19 @@ def rdp_note(w, live, switch, unsure=False):
     wid = w.get("id")
     if switch is False:
         fix = "it can't be published here yet: tell the user"
+    elif switch is None:
+        fix = (f"where llc.py whoami shows publicSwitch true, publish it with the user's agreement: llc.py public {wid} "
+               f"--off --yes, then llc.py public {wid} --on --yes; tell them first that {off_loss(vm)}; else tell the "
+               "user it can't be published here yet")
     else:
         fix = (f"to publish it, with the user's agreement: llc.py public {wid} --off --yes, then llc.py public {wid} "
                f"--on --yes; tell them first that {off_loss(vm)}")
+    why = ("if Public was turned on in the last few minutes, its port may not be given yet: look again in a minute, "
+           "and never turn it off and on again for this; else the machine was made before Public could be set")
     if outside:
-        return f"Remote Desktop (3389) isn't published from outside: Public was on before it could be set; {fix}"
+        return f"Remote Desktop (3389) isn't published from outside. {why[0].upper() + why[1:]}; {fix}"
     return (f"if llc.py connect {wid} shows addresses.public with no rdp, Remote Desktop (3389) isn't published from "
-            f"outside: Public was on before it could be set; {fix}")
+            f"outside: {why}; {fix}")
 
 
 def public_known(ws):
@@ -1652,9 +1658,10 @@ def connect(args):
         # number plus the group's offset; on its own (dedicated) address at
         # their real numbers.
         try:
-            spec_w = next((x for x in workspace_workloads(tok) if x.get("id") == args.id), None)
+            ws_now = request("GET", "/v1/workspace", token=tok)
         except Problem:
-            spec_w = None
+            ws_now = {}
+        spec_w = next((x for x in (ws_now.get("spec") or {}).get("workloads", []) if x.get("id") == args.id), None)
         spec_vm = (spec_w or {}).get("vm") if isinstance((spec_w or {}).get("vm"), dict) else {}
         outside = ((live.get("addresses") or {}).get("public") or {})
         dedicated = outside.get("mode") == "dedicated" or bool(spec_vm.get("publicAddress"))
@@ -1669,7 +1676,7 @@ def connect(args):
         # its public address, and why nothing outside connects when its settings say so
         info.update(public_fields(spec_w, live))
         vm = (spec_w or {}).get("vm") if isinstance((spec_w or {}).get("vm"), dict) else {}
-        rdp = rdp_note(spec_w, live, None)
+        rdp = rdp_note(spec_w, live, ws_now.get("publicSwitch"))
         if rdp:
             info["remoteDesktop"] = rdp
         if spec_w and not info.get("ssh"):

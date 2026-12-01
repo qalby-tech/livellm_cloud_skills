@@ -403,8 +403,10 @@ class PublicAddressTest(unittest.TestCase):
         res, _ = self.public("desk", on=True, allow="203.0.113.0/24")
         self.assertEqual(self.sent()[2], {"vm": {"allowCIDRs": ["203.0.113.0/24"]}})
         self.assertIn("isn't published", res["remoteDesktop"])
+        self.assertIn("never turn it off and on again for this", res["remoteDesktop"])
         res, _ = self.connect("desk")
         self.assertIn("isn't published", res["remoteDesktop"])
+        self.assertIn("public desk --off --yes", res["remoteDesktop"])
 
     def test_a_desktop_with_remote_desktop_published_says_nothing(self):
         for res, _ in (self.public("win", yes=False), self.public("win", on=True), self.connect("win"),
@@ -420,6 +422,9 @@ class PublicAddressTest(unittest.TestCase):
     def test_remote_desktop_where_the_switch_is_off_says_so(self):
         self.fake.workspace["publicSwitch"] = False
         res, _ = self.public("desk", yes=False)
+        self.assertIn("can't be published here yet", res["remoteDesktop"])
+        self.assertNotIn("--off", res["remoteDesktop"])
+        res, _ = self.connect("desk")
         self.assertIn("can't be published here yet", res["remoteDesktop"])
         self.assertNotIn("--off", res["remoteDesktop"])
 
