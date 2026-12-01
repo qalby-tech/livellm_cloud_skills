@@ -510,6 +510,10 @@ Changing it (`set` with `{"vm": {"placement": …}}`, a Desktop App `{"desktop":
 - **409 `machine_unreachable` from `screen-server`.** LiveLLM can't get onto
   the machine yet. Ask the user whether to restart it once, then read it
   again.
+- **409 `machine_stopped` from `screen-server` or `screen-server-install`.**
+  The machine is stopped, or a Windows machine is still installing. Start it
+  (`start <id>`) or wait for the install (`wait <id>`), then run it again;
+  never retry as is.
 - **The screen asks for a password.** It is locked, and that is the user's to
   type. Make a control link (`share ID --control`) and let them type it rather
   than guessing.

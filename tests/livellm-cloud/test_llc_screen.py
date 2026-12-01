@@ -128,6 +128,14 @@ class ScreenServer(Stand):
         self.assertIn("llc.py restart win --yes", problem.next)
         self.assertNotIn("VPN", problem.next)
 
+    def test_stopped_starts_it_first(self):
+        self.use(status=409, answer={"error": "win is stopped.", "code": "machine_stopped"})
+        for fn, kw in ((llc.screen_server, {}), (llc.screen_server_install, {"yes": True})):
+            _, problem = self.run_llc(fn, id="win", **kw)
+            self.assertEqual((problem.code, problem.status), (llc.EXIT_USER, 409))
+            self.assertIn("llc.py start win", problem.next)
+            self.assertNotIn("retry", problem.next)
+
     def test_route_missing(self):
         self.use(status=404, answer="404 page not found\n")
         _, problem = self.run_llc(llc.screen_server_install, id="win", yes=True)

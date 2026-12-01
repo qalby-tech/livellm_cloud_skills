@@ -22,6 +22,8 @@ Claude Code users get the update only when the version changes.
   screen-server-install ID --yes` (a machine made before it, or a failed
   install tried again); references/machines.md "A Windows machine's screen
   server". Needs LiveLLM API 0.103.7 or newer.
+  On 409 `machine_stopped` both say to start the machine (or wait for its
+  Windows install) first, never to retry as is.
 - Devices are USB only: a machine's GPU is its `gpu` field. A GPU named in
   `devices` is refused (422 `gpu_not_a_device`), and the script says how to
   give it with `gpu` instead; `gpu_not_rented` is gone.

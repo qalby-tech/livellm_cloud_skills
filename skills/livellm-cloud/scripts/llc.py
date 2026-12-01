@@ -3137,7 +3137,9 @@ def screen_server_path(wid):
 def screen_server_problem(p, wid):
     """A LiveLLM without the routes (its router's 404 page) says so; a machine
     LiveLLM can't get onto yet (409 machine_unreachable) needs one restart,
-    the user's call; everything else keeps the API's words."""
+    the user's call; a stopped or still-installing machine (409
+    machine_stopped) is started or waited for, never retried as is;
+    everything else keeps the API's words."""
     if p.status == 404 and "page not found" in p.message.lower():
         return Problem("the screen server isn't available on this LiveLLM",
                        "tell the user; it needs LiveLLM API 0.103.7 or newer", EXIT_USER, 404)
@@ -3145,6 +3147,9 @@ def screen_server_problem(p, wid):
         return Problem(p.message, f"LiveLLM can't get onto this machine yet: ask the user whether to restart it once "
                        f"(llc.py restart {wid} --yes), then run this again; never restart it without their go",
                        EXIT_USER, 409)
+    if p.status == 409 and p.refusal == "machine_stopped":
+        return Problem(p.message, f"start it first (llc.py start {wid}), or wait for its Windows install to finish "
+                       f"(llc.py wait {wid}), then run this again", EXIT_USER, 409)
     return p
 
 
