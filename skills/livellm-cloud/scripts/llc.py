@@ -224,6 +224,9 @@ def status_problem(status, payload):
     if code in PRIVATE_ADDRESS and status == PRIVATE_ADDRESS[code][0]:
         _, exit_code, next_step = PRIVATE_ADDRESS[code]
         return Problem(message, next_step, exit_code, status)
+    if code in PUBLIC_ADDRESS and status == PUBLIC_ADDRESS[code][0]:
+        _, exit_code, next_step = PUBLIC_ADDRESS[code]
+        return Problem(message, next_step, exit_code, status)
     gpu = gpu_code_problem(status, code, message)
     if gpu:
         return gpu
@@ -649,6 +652,27 @@ PRIVATE_ADDRESS = {
     "private_range_full": (409, EXIT_USER, (
         "the workspace's private range has no free address left: tell the user, and stop; make the machine without "
         "one (--no-private-network) only if they agree, and never delete a machine to free one")),
+}
+
+# A machine's public address refused, by its code: (status, exit, next). An
+# address is shared with every workspace, and the switch is the cluster's, so
+# no refusal is sent again unchanged and the agent never frees one itself.
+PUBLIC_ADDRESS = {
+    "public_switch_off": (409, EXIT_USER, (
+        "this LiveLLM doesn't turn a machine's public address off yet: tell the user, and stop; never send it again "
+        "unchanged. To keep outside networks out meanwhile, leave its allowCIDRs empty")),
+    "public_address_none_left": (409, EXIT_USER, (
+        "no public address is free here now, and nothing was changed: tell the user, and stop; never send it again "
+        "unchanged (llc.py whoami shows publicAvailable)")),
+    "public_address_cap": (409, EXIT_USER, (
+        "the account holds every public address it may: tell the user, and stop; never send it again unchanged, and "
+        "never turn another machine's off to free one unless the user asks")),
+    "public_ports_taken": (409, EXIT_USER, (
+        "a mirrored port group's numbers were taken while the public address was off: tell the user, and ask for "
+        "other numbers (llc.py node-ports) or a Dynamic group (count, no ports); never send it again unchanged")),
+    "public_address_given": (422, EXIT_OTHER, (
+        "public addresses and public port numbers are LiveLLM's to pick: leave publicAddress (a machine's or an "
+        "app's) and publicPort out of the file")),
 }
 
 # A GPU refusal, by its code and status: from the GPU commands, and from a
@@ -1096,6 +1120,9 @@ def whoami(_args):
         "usage": usage.get("usage", usage) if isinstance(usage, dict) else {},
         # the range its machines' private addresses come from, and its gateway; left out where there is none
         **({"privateNetwork": workspace["privateNetwork"]} if workspace.get("privateNetwork") else {}),
+        # machines' public addresses: whether one may be turned off here, what a new machine gets when its file
+        # says nothing, and whether one can be turned on now; left out by a LiveLLM without the setting
+        **{k: workspace[k] for k in PUBLIC_WORKSPACE if isinstance(workspace.get(k), bool)},
     })
 
 
@@ -1127,6 +1154,8 @@ def resources(tok):
             **({"reachableFrom": w["reachableFrom"]} if "reachableFrom" in w else {}),
             # a machine's fixed private address, reached from the workspace's machines its reachableFrom lets in
             **({"privateAddress": private_address(w)} if private_address(w) else {}),
+            # a machine's public address: on or off, and the address it answers on from outside
+            **public_fields(w, live),
             # a database's login name, an object storage's access key (a password or secret key is never shown)
             **({"username": w["storage"]["credentials"]["username"]}
                if ((w.get("storage") or {}).get("credentials") or {}).get("username") else {}),
@@ -1220,11 +1249,106 @@ def private_made(wid, body, tok):
     return got
 
 
+# --- a machine's public address ----------------------------------------------
+
+# What the workspace answers about machines' public addresses (LiveLLM API
+# 0.97 and newer); a LiveLLM without the setting answers none of them.
+PUBLIC_WORKSPACE = ("publicSwitch", "publicDefault", "publicAvailable")
+OPEN_TO_ALL = ["0.0.0.0/0"]
+# Why a machine has no address outside the workspace, when its settings say.
+OFF_NOTE = ("Public: Off, so nothing outside the workspace connects; llc.py exec {wid} and its screen still work. To "
+            "turn it on, with the user's agreement: llc.py public {wid} --on --allow NETWORKS --yes")
+CLOSED_NOTE = ("no networks are let in (allowCIDRs is empty), so nothing outside the workspace connects; llc.py exec "
+               "{wid} and its screen still work. To let some in, with the user's agreement: llc.py public {wid} --on "
+               "--allow NETWORKS --yes")
+
+
+def open_note(wid):
+    return (f"Public is on with no networks named, so everyone may connect (allowCIDRs 0.0.0.0/0). Unless the user "
+            f"asked for that, ask which networks may connect and set them: llc.py public {wid} --on --allow "
+            "203.0.113.0/24 --yes")
+
+
+def public_known(ws):
+    return isinstance(ws, dict) and "publicSwitch" in ws
+
+
+def public_unknown():
+    return Problem("this LiveLLM has no public address setting yet",
+                   "leave public out, and tell the user; it needs LiveLLM API 0.97 or newer", EXIT_USER)
+
+
+def public_fields(w, live=None):
+    """A machine's public address as ls and connect show it: public (on or
+    off, when LiveLLM answers it) and publicAddress (its own address, else
+    the one its status says it answers on from outside)."""
+    if not isinstance(w, dict) or w.get("type") not in MACHINE_TYPES:
+        return {}
+    vm = w.get("vm") if isinstance(w.get("vm"), dict) else {}
+    got = {}
+    if isinstance(vm.get("public"), bool):
+        got["public"] = vm["public"]
+    outside = (((live or {}).get("addresses") or {}).get("public") or {})
+    addr = vm.get("publicAddress") or outside.get("host")
+    if isinstance(addr, str) and addr:
+        got["publicAddress"] = addr
+    return got
+
+
+def turns_public_on_open(stored_vm, vm):
+    """True when a change to a machine turns its public address on (it is
+    off now) with no networks named in the change or kept: LiveLLM then lets
+    everyone in (0.0.0.0/0)."""
+    if not isinstance(vm, dict) or vm.get("public") is not True:
+        return False
+    stored_vm = stored_vm if isinstance(stored_vm, dict) else {}
+    if stored_vm.get("public") is not False:
+        return False  # on already: a machine stored without a value reads as on
+    cidrs = vm["allowCIDRs"] if "allowCIDRs" in vm else stored_vm.get("allowCIDRs")
+    return not cidrs
+
+
+def with_public(body, typ, on, off):
+    """The create body with --public or --no-public in it, sent flat beside
+    the id. Neither flag sends nothing (the machine gets the workspace's
+    default); a file that already says otherwise is refused rather than
+    overridden."""
+    if not on and not off:
+        return body
+    flag = "--public" if on else "--no-public"
+    if typ not in MACHINE_TYPES:
+        raise Problem(f"{flag} is for a machine, not {typ}", f"leave out {flag}", EXIT_OTHER)
+    if on and off:
+        raise Problem("--public and --no-public are one or the other", "pass one of them, or neither for the "
+                      "workspace's default", EXIT_OTHER)
+    if not isinstance(body, dict):
+        raise Problem("the file should hold one machine's settings, a JSON object", "fix the file", EXIT_OTHER)
+    said = body.get("public")
+    if said is not None and said != bool(on):
+        raise Problem(f"the file says public {json.dumps(said)} and {flag} says {json.dumps(bool(on))}", "say it once",
+                      EXIT_OTHER)
+    return {**body, "public": bool(on)}
+
+
+def check_create_public(body, typ, tok):
+    """A machine's create that names public: refused before sending where
+    LiveLLM has no such setting (it would make the machine as it always
+    does). publicAddress is LiveLLM's to pick, never the file's."""
+    if typ not in MACHINE_TYPES or not isinstance(body, dict):
+        return
+    if "publicAddress" in body:
+        raise Problem("a machine's public address is LiveLLM's to pick", "leave publicAddress out of the file",
+                      EXIT_OTHER)
+    if "public" in body and not public_known(request("GET", "/v1/workspace", token=tok)):
+        raise public_unknown()
+
+
 def create(args):
     body = json.loads(Path(args.json).read_text())
     body = with_engine(body, args.type, getattr(args, "engine", None))
     body = with_private(body, args.type, getattr(args, "private_address", None),
                         getattr(args, "no_private_network", False))
+    body = with_public(body, args.type, getattr(args, "public", False), getattr(args, "no_public", False))
     reminder = None if args.type == "apps" else check_settings_proxy(body, args.json)
     check_body_reach(body, args.json, typ=args.type)
     check_body_links(body, args.type, args.json)
@@ -1247,6 +1371,7 @@ def create(args):
         out(answer)
         return
     tok = token()
+    check_create_public(body, args.type, tok)
     try:
         request("POST", f"/v1/workloads/{urllib.parse.quote(args.type)}", body, token=tok)
     except Problem as p:
@@ -1262,6 +1387,11 @@ def create(args):
         got = private_made(body.get("id"), body, tok)
         if got:
             answer["privateAddress"] = got
+    if args.type in MACHINE_TYPES and isinstance(body, dict) and isinstance(body.get("public"), bool):
+        answer["public"] = body["public"]
+        if body["public"] and not body.get("allowCIDRs"):
+            answer["allowCIDRs"] = OPEN_TO_ALL
+            answer["note"] = open_note(body.get("id"))
     if reminder:
         answer["delete"] = reminder
     out(answer)
@@ -1449,12 +1579,21 @@ def connect(args):
     info = request("POST", f"/v1/workloads/{urllib.parse.quote(args.id)}/connect", body, token=tok)
     if str(info.get("type", "")).startswith("vm-"):
         # A machine is reached over SSH; its address lives in the status.
+        live = {}
         for w in request("GET", "/v1/status", token=tok).get("workloads", []):
             if w.get("id") != args.id:
                 continue
-            if w.get("ssh"):
-                host, _, port = w["ssh"].rpartition(":")
-                info["ssh"] = {"address": w["ssh"], "host": host, "port": port}
+            live = w
+            outside = ((w.get("addresses") or {}).get("public") or {})
+            ssh = w.get("ssh")
+            if not ssh and outside.get("host") and (outside.get("ssh") or {}).get("port"):
+                h = outside["host"]
+                ssh = f"{'[' + h + ']' if ':' in h else h}:{outside['ssh']['port']}"
+            if ssh:
+                host, _, port = ssh.rpartition(":")
+                info["ssh"] = {"address": ssh, "host": host, "port": port}
+            if w.get("addresses"):
+                info["addresses"] = w["addresses"]
             if w.get("expiresAt"):
                 info["stopsAt"] = w["expiresAt"]
             break
@@ -1470,6 +1609,14 @@ def connect(args):
         # its fixed private address, for the workspace's machines its reachableFrom lets in (every port)
         if private_address(spec_w or {}):
             info["privateAddress"] = private_address(spec_w)
+        # its public address, and why nothing outside connects when its settings say so
+        info.update(public_fields(spec_w, live))
+        vm = (spec_w or {}).get("vm") if isinstance((spec_w or {}).get("vm"), dict) else {}
+        if spec_w and not info.get("ssh"):
+            if vm.get("public") is False:
+                info["outside"] = OFF_NOTE.format(wid=args.id)
+            elif isinstance(vm.get("public"), bool) and not vm.get("allowCIDRs"):
+                info["outside"] = CLOSED_NOTE.format(wid=args.id)
     raw = [u for u in info.get("urls") or [] if u.get("raw") and not u.get("address")]
     if raw:
         # A raw TCP/UDP port's host:port lives in the status, like a machine's.
@@ -1602,10 +1749,19 @@ def set_settings(args):
         raise Problem("a machine's private address, and whether it has one, are set when it is made and a set doesn't "
                       "change them", "leave privateAddress and privateNetwork out of the set; another address means a "
                       "new machine, only if the user asks for one", EXIT_OTHER)
+    vm_changes = changes["vm"] if isinstance(changes.get("vm"), dict) else {}
+    if "public" in changes or "publicAddress" in changes:
+        raise Problem("in a set, public goes in the resource's own block, never at the top",
+                      f'a machine: {{"vm": {{"public": true}}}}, or run: llc.py public {args.id} --on (or --off) --yes',
+                      EXIT_OTHER)
+    if "publicAddress" in vm_changes:
+        raise Problem("a machine's public address is LiveLLM's to pick", "leave publicAddress out of the set",
+                      EXIT_OTHER)
     reminder = check_settings_proxy(changes, args.json)
     check_body_reach(changes, args.json, patch=True)
     check_patch_links(changes, args.json)
     tok = token()
+    note = public_set_note(args.id, vm_changes, tok) if "public" in vm_changes else None
     if changes.get("reachableFrom") not in (None, []):
         # a database takes none: known by the file's own storage block, or
         # else by the workspace (read only when a setting is sent)
@@ -1627,7 +1783,97 @@ def set_settings(args):
                 w = None
             raise with_core_floor(p, core_floor(w.get("type"), w.get("vm")) if w else core_floor(None, None)) from None
         raise
-    out({"changed": args.id, **({"delete": reminder} if reminder else {})})
+    out({"changed": args.id, **({"delete": reminder} if reminder else {}),
+         **({"allowCIDRs": OPEN_TO_ALL, "note": note} if note else {})})
+
+
+def public_set_note(wid, vm_changes, tok):
+    """A set that names public: refused before sending where LiveLLM has no
+    such setting; the note to give when it turns the public address on with
+    no networks named (everyone may then connect)."""
+    ws = request("GET", "/v1/workspace", token=tok)
+    if not public_known(ws):
+        raise public_unknown()
+    w = next((x for x in (ws.get("spec") or {}).get("workloads", []) if x.get("id") == wid), None)
+    if w is None or w.get("type") not in MACHINE_TYPES:
+        return None  # no such machine: the API answers for it
+    return open_note(wid) if turns_public_on_open(w.get("vm"), vm_changes) else None
+
+
+def split_cidrs(text):
+    return [c.strip() for c in (text or "").split(",") if c.strip()]
+
+
+def public(args):
+    """A machine's public address: on or off, its address and the networks
+    let in; with --on or --off, change it (only with the user's agreement).
+    Off keeps the allowed networks for when it is turned on again."""
+    tok = token()
+    ws = request("GET", "/v1/workspace", token=tok)
+    w = next((x for x in (ws.get("spec") or {}).get("workloads", []) if x.get("id") == args.id), None)
+    if w is None:
+        raise Problem(f"no resource {args.id}", "run: llc.py ls, the id is probably wrong", EXIT_OTHER)
+    if w.get("type") not in MACHINE_TYPES:
+        raise Problem(f"{args.id} isn't a machine: only machines have this setting",
+                      "an app's ports have their own access (references/apps.md)", EXIT_OTHER)
+    if not public_known(ws):
+        raise public_unknown()
+    on, off = getattr(args, "on", False), getattr(args, "off", False)
+    allow = split_cidrs(getattr(args, "allow", None))
+    if on and off:
+        raise Problem("--on and --off are one or the other", "pass one of them, or neither to see the setting",
+                      EXIT_OTHER)
+    if getattr(args, "allow", None) is not None and not on:
+        raise Problem("--allow goes with --on", f'to change the networks alone: llc.py set {args.id} with '
+                      '{"vm": {"allowCIDRs": ["203.0.113.0/24"]}}', EXIT_OTHER)
+    if getattr(args, "allow", None) is not None and not allow:
+        raise Problem("--allow needs networks, comma-separated (203.0.113.0/24)",
+                      "0.0.0.0/0 lets everyone in: only when the user asked for that", EXIT_OTHER)
+    vm = w.get("vm") if isinstance(w.get("vm"), dict) else {}
+    is_on = vm.get("public") is not False
+    if not on and not off:
+        live = next((x for x in request("GET", "/v1/status", token=tok).get("workloads", [])
+                     if x.get("id") == args.id), {})
+        view = {"id": args.id, "public": is_on, "allowCIDRs": vm.get("allowCIDRs") or [],
+                **{k: ws[k] for k in PUBLIC_WORKSPACE if isinstance(ws.get(k), bool)}}
+        view.update({k: v for k, v in public_fields(w, live).items() if k == "publicAddress"})
+        if (live.get("addresses") or {}).get("public"):
+            view["outside"] = live["addresses"]["public"]
+        out(view)
+        return
+    if not args.yes:
+        nxt = ("it decides what outside networks may connect to the machine: ask the user and wait for their "
+               "agreement, then pass --yes")
+        if on and not allow and turns_public_on_open(vm, {"public": True}):
+            nxt += ("; with no networks named everyone may connect (0.0.0.0/0), so ask which networks to name with "
+                    "--allow")
+        raise Problem("changing a machine's public address needs --yes", nxt, EXIT_OTHER)
+    if off:
+        if not is_on:
+            out({"id": args.id, "public": False, "already": "off"})
+            return
+        if ws.get("publicSwitch") is False:
+            raise Problem("this LiveLLM doesn't turn a machine's public address off yet",
+                          PUBLIC_ADDRESS["public_switch_off"][2], EXIT_USER)
+        patch_workload(args.id, {"vm": {"public": False}}, tok)
+        out({"id": args.id, "public": False, "allowCIDRs": vm.get("allowCIDRs") or [],
+             "next": f"nothing outside the workspace connects now; llc.py exec {args.id} and its screen still work"})
+        return
+    changes = {} if is_on else {"public": True}
+    if allow:
+        changes["allowCIDRs"] = allow
+    if not changes or (allow and allow == vm.get("allowCIDRs") and is_on):
+        kept = vm.get("allowCIDRs") or []
+        out({"id": args.id, "public": True, "already": "on", "allowCIDRs": kept,
+             **({} if kept else {"note": CLOSED_NOTE.format(wid=args.id)})})
+        return
+    patch_workload(args.id, {"vm": changes}, tok)
+    answer = {"id": args.id, "public": True, "allowCIDRs": allow or vm.get("allowCIDRs") or [],
+              "next": f"llc.py connect {args.id} shows its addresses once they answer"}
+    if turns_public_on_open(vm, changes):
+        answer["allowCIDRs"] = OPEN_TO_ALL
+        answer["note"] = open_note(args.id)
+    out(answer)
 
 
 # --- inside the workspace: who may reach a resource -------------------------
@@ -3494,6 +3740,9 @@ def main():
                                "left out, the next free one")
     create_p.add_argument("--no-private-network", action="store_true",
                           help="machine: make it without a private address (fixed when it is made)")
+    create_p.add_argument("--public", action="store_true",
+                          help="machine: Public on (outside networks in its allowCIDRs connect; none named: everyone)")
+    create_p.add_argument("--no-public", action="store_true", help="machine: Public off")
     create_p.add_argument("--yes", action="store_true", required=True, help="the user asked for this resource")
     create_p.set_defaults(fn=create)
 
@@ -3600,6 +3849,15 @@ def main():
     reach_p.add_argument("--remove", help="not these resources any more, comma-separated")
     reach_p.add_argument("--yes", action="store_true", help="any change: the user agreed to it")
     reach_p.set_defaults(fn=reach)
+
+    pub_p = sub.add_parser("public", help="a machine's public address: on or off, its address, the networks let in; "
+                                          "change it with the user's agreement")
+    pub_p.add_argument("id")
+    pub_p.add_argument("--on", action="store_true", help="Public on")
+    pub_p.add_argument("--off", action="store_true", help="Public off (the allowed networks are kept)")
+    pub_p.add_argument("--allow", metavar="CIDRS", help="with --on: the networks that may connect, comma-separated")
+    pub_p.add_argument("--yes", action="store_true", help="any change: the user agreed to it")
+    pub_p.set_defaults(fn=public)
 
     link_p = sub.add_parser("link", help="let an app, a machine or a Desktop App reach databases (no variables); --remove takes links out")
     link_p.add_argument("id")

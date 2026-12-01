@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs outbound HTTPS to the LiveLLM Cloud API and Python 3.9 or newer. Signs in through a one-click approval link, or uses LIVELLM_API_KEY for unattended runs.
 metadata:
   author: LiveLLM
-  version: 1.23.0
+  version: 1.24.0
   documentation: https://docs.live-llm.com
 ---
 
@@ -110,6 +110,7 @@ runs with nobody present the user can set `LIVELLM_API_KEY` instead, and
 | A GPU rented by the hour, or booked, for a machine or for apps; several GPUs together | `gpu-models`, `gpu-rent`, then `"gpu"` on the machine or app (rule 12) | `references/gpus.md` |
 | Ports published together on a machine: game streaming (Moonlight with Sunshine or Apollo: a mirrored group of 27), an FTP range; exact numbers (Static) or picked (Dynamic) | Machine `"portGroups"`; `llc.py node-ports` | `references/machines.md` |
 | Machines that talk to each other at fixed private addresses, on any port | Machine `"privateAddress"` (automatic where offered; `create --private-address`, `--no-private-network`) | `references/machines.md` |
+| A machine's Public on or off; the networks let in | Machine `"public"`, `"allowCIDRs"` (`public ID --on --allow NETWORKS`, `--off`; `create --public`, `--no-public`) | `references/machines.md` |
 | The user to watch a screen, or take it over | Screen link (`share`) | `references/machines.md` |
 | A Windows machine with a GPU: its desktop on the screen | Screen server (`screen-server`, `screen-server-install`) | `references/machines.md` |
 | A service or site online, from an image or a Git repo, one service or several; a raw TCP/UDP port (game server, VPN) | Composable App (`pod`) | `references/apps.md` |
@@ -227,6 +228,8 @@ Every error prints `{"error": ..., "next": ...}`. Do what `next` says.
 | 404 | No such resource here | `ls`; the id is probably wrong |
 | 409 | Another agent holds the machine, or the resource is mid-change | Held: wait until the time it names, or use another. A database "still starting" can't move: ask the user, don't retry. Otherwise wait a few seconds, retry once |
 | 409 `organization_billing` | The organization manages this workspace's plan | Tell the user an owner changes it in the console, and stop; don't retry |
+| 409 `public_switch_off`, `public_address_none_left`, `public_address_cap` | A machine's Public can't be off here, or no public address is free for the account | Tell the user, and stop; never send it again unchanged (`references/machines.md`) |
+| 409 `public_ports_taken` | A mirrored port group's numbers were taken while Public was off | Ask the user for other numbers or a Dynamic group (`references/machines.md`) |
 | 409 `core_speed_short`, `core_speeds_mixed`, `server_full` | Too few dedicated cores of one speed are free, or no server has room for the resource | Ask the user: fewer cores or mixed speeds; no room: tell them, and stop (`references/machines.md`); don't retry unchanged |
 | 409 `cores_short` | Too few whole cores are free to dedicate, for a resource of any kind | Ask the user: the dedicated cores the message names, or shared cores; don't retry unchanged (`references/machines.md`) |
 | 422, dedicated cores in pairs | On servers whose cores have 2 threads a dedicated count is even | Ask the user which of the counts the message names; never pick one yourself (`references/machines.md`) |

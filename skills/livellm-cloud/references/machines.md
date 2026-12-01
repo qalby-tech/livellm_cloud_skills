@@ -171,7 +171,10 @@ ssh -i ./id_ed25519 -p PORT agent@HOST
 ```
 
 The SSH port opens a little after the machine reports ready — retry for a
-minute before calling it broken.
+minute before calling it broken. No `ssh` at all means nothing outside the
+workspace connects: Public is off, or no networks are let in (`connect` says
+which in `outside`). Use `exec` and the screen, or see "Its public address"
+below.
 
 A Windows machine answers SSH the same way, with PowerShell as its shell, for
 its login (an administrator), and takes the same keys: the workspace's and the
@@ -477,6 +480,56 @@ port, TCP and UDP, as its `reachableFrom` allows (below, and
 `references/inside-access.md`): letting one in is rule 11, as for any
 resource. Machines of other workspaces never reach it, even in the same range.
 A VPN in the machine whose routes cover the range takes those addresses too.
+
+## Its public address
+
+A machine's SSH, its `tcp` and `udp` ports and its port groups answer from
+outside only while **Public** is on, and only for the networks in its
+`allowCIDRs`. On a desktop machine, Remote Desktop too, when Public was turned
+on for it.
+
+| The user wants | Create file | Flag |
+|---|---|---|
+| the workspace's default (`whoami`: `publicDefault`) | leave `public` out | none |
+| Public on | `"public": true` | `--public` |
+| Public off | `"public": false` | `--no-public` |
+
+```
+python3 scripts/llc.py create vm-ubuntu --json machine.json --public --yes
+python3 scripts/llc.py public ci-box
+python3 scripts/llc.py public ci-box --on --allow 203.0.113.0/24 --yes
+python3 scripts/llc.py public ci-box --off --yes
+```
+
+`public ID` shows it: `public`, `allowCIDRs`, `publicAddress` and `outside`
+(host, mode, SSH port). With `--on` or `--off` it changes it, only once the
+user agreed (`--yes`). A set takes it in the vm block, `{"vm": {"public":
+true}}`. Off keeps the allowed networks for the next time it is on.
+
+**Turning it on with no networks named lets everyone in** (`0.0.0.0/0`): a
+create with `"public": true`, or off to on, while `allowCIDRs` is empty. The
+answer says so in `note`. Name the user's networks (`--allow`, or
+`allowCIDRs` in the file) unless they asked for it open to anyone (rule 5).
+A create that leaves `public` out keeps an empty list: nothing outside
+connects until networks are named.
+
+`publicAddress` is the address it answers on from outside: its own where
+LiveLLM gives each machine one (kept while Public is on, stopped or not),
+else the shared one. LiveLLM picks it: never put it in a file. `ls`,
+`connect` and `public` show it; `connect`'s `addresses` has every published
+port. `whoami` shows `publicSwitch` (whether Public can be off here) and
+`publicAvailable` (false: no address is free for this account now).
+
+| Refusal | What to do |
+|---|---|
+| 409 `public_switch_off` | Public can't be off here yet: tell the user, and stop. Leave `allowCIDRs` empty to keep outside networks out |
+| 409 `public_address_none_left` | No address is free now, nothing changed: tell the user, and stop |
+| 409 `public_address_cap` | The account holds every address it may: tell the user, and stop; never turn another machine's off to free one unless they ask |
+| 409 `public_ports_taken` | A mirrored port group's numbers were taken while Public was off: ask the user for other numbers (`node-ports`) or a Dynamic group (`count`, no `ports`) |
+
+None of them is sent again unchanged. Needs LiveLLM API 0.97 or newer:
+`whoami` without `publicSwitch` means an older one, where `public`,
+`--public` and `--no-public` are refused before anything is sent.
 
 ## Where it runs
 

@@ -5,6 +5,26 @@ every changed skill's `SKILL.md` together, add an entry below, then tag
 `vX.Y.Z`. CI checks the skills and attaches a zip of each one to the release.
 Claude Code users get the update only when the version changes.
 
+## 1.24.0
+
+- A machine's public address: `llc.py public ID` shows Public (On or Off),
+  the networks let in, the address and the outside SSH port; `--on` (with
+  `--allow NETWORKS`) and `--off` change it once the user agreed (`--yes`).
+  `create --public` and `--no-public` set it on a new machine; a set takes it
+  in the vm block. Off keeps the allowed networks.
+- Turning Public on with no networks named lets everyone in (0.0.0.0/0): the
+  answer says so and asks to name the user's networks.
+- `ls` and `connect` show `public` and `publicAddress`; `connect` also shows
+  the machine's `addresses`, reads SSH from them, and says why nothing
+  outside connects (`outside`: Public off, or no networks let in). `whoami`
+  shows `publicSwitch`, `publicDefault` and `publicAvailable`.
+- The refusals 409 `public_switch_off`, `public_address_none_left` and
+  `public_address_cap` tell the user and stop; `public_ports_taken` asks for
+  other numbers or a Dynamic group; none is sent again unchanged. A
+  `publicAddress` in a file is refused before sending.
+- references/machines.md "Its public address". Needs LiveLLM API 0.97 or
+  newer; on an older one a public setting is refused before anything is sent.
+
 ## 1.23.0
 
 - Static port groups: a mirrored group names its exact numbers (`ports`, no
