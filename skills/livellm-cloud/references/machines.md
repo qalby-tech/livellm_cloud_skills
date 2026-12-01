@@ -226,9 +226,9 @@ longer, only lets them watch, or that you can close, make a screen link
 
 A Windows machine with a GPU draws its desktop on the card, which its
 built-in screen doesn't show. Its screen server shows that desktop on the
-console's screen, the computer tool and screen links; with an NVIDIA GPU whose
-driver works, it adds a virtual monitor on the card. Every Windows machine
-made on LiveLLM API 0.103.6 or newer has it:
+machine's screen instead; with an NVIDIA GPU whose driver works, it adds a
+virtual monitor on the card. Every Windows machine made on LiveLLM API
+0.103.7 or newer has it:
 
 ```
 python3 scripts/llc.py screen-server win-1
@@ -370,11 +370,13 @@ from `inUse` may still be taken. A Static group outside the range is 422
 `group_ports_outside_range`; on a number in use, 409 `group_ports_taken`. Both
 name every refused number.
 
-**Once saved**, a mirrored group is read back with both `count` and `ports`,
-and keeps its numbers when sent back as read, or with `count` alone (a
-different `count` grows or cuts it). `ports` with no `count` names new
-numbers: the group is placed again. So when you change a saved Dynamic group,
-keep its `count`; dropping it moves the group to the numbers in `ports`.
+**Once saved**, a mirrored group has both `count` and `ports`, and keeps its
+numbers when sent with its `count` (a different `count` grows or cuts it).
+`ports` with no `count` names new numbers: the group is placed again. A set's
+`portGroups` replaces the whole list, so send every group: a mirrored one as
+`name`, `mirrored`, `count`, `tcp`, `udp` and `allowCIDRs` from `connect`
+(below), a shifted one with its `ports`. `connect`'s `published` and
+`address` are addresses only: leave them out of a set.
 
 A group is open to any address unless its `allowCIDRs` names some: give it the
 user's addresses unless they asked for it open to anyone (rule 5). Up to 8
@@ -395,7 +397,7 @@ first:
 - **The range holds the server's own ports** (the default base 47989:
   47984-48010). Use a Static group of those 27 numbers, TCP and UDP, and leave
   the server's base port as it is. The user adds the PC in Moonlight as the
-  machine's host.
+  machine's host. On 409 `group_ports_taken`, use the Dynamic group below.
 - **Otherwise** use a Dynamic group, `"count": 27`, TCP and UDP. Once
   `connect` shows its numbers (say 30001-30027), set the server's base port
   (Configuration, Network, Port) to the first number plus 5 (30006) and

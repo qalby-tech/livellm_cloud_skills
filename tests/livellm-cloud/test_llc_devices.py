@@ -154,10 +154,10 @@ class PortGroupsOnConnect(Stand):
                 {"port": 47984, "published": 37984, "address": "203.0.113.10:37984", "tcp": True, "udp": False},
                 {"port": 47998, "published": 37998, "address": "203.0.113.10:37998", "tcp": False, "udp": True},
                 {"port": 48010, "published": 38010, "address": "203.0.113.10:38010", "tcp": True, "udp": True}]},
-            {"name": "ftp", "offset": 0, "mirrored": True, "allowCIDRs": ["198.51.100.0/24"], "ports": [
+            {"name": "ftp", "offset": 0, "mirrored": True, "count": 2, "allowCIDRs": ["198.51.100.0/24"], "ports": [
                 {"port": 40000, "published": 40000, "address": "203.0.113.10:40000", "tcp": True, "udp": False},
                 {"port": 40001, "published": 40001, "address": "203.0.113.10:40001", "tcp": True, "udp": False}]},
-            {"name": "new", "offset": 0, "mirrored": True, "ports": []},
+            {"name": "new", "offset": 0, "mirrored": True, "count": 4, "ports": []},
         ])
 
     def test_a_machine_without_groups_has_none_and_an_unread_workspace_costs_nothing(self):
@@ -184,7 +184,8 @@ class StaticGroups(unittest.TestCase):
     def test_a_static_group_is_published_at_its_own_numbers(self):
         vm = {"portGroups": [{"name": "stream", "mirrored": True, "count": 2, "tcp": True, "udp": True, "offset": 0,
                               "ports": [{"port": 47984}, {"port": 47989}]}]}
-        self.assertEqual(llc.group_addresses(vm, "203.0.113.10"), [{"name": "stream", "offset": 0, "mirrored": True, "ports": [
+        self.assertEqual(llc.group_addresses(vm, "203.0.113.10"), [{"name": "stream", "offset": 0, "mirrored": True,
+                                                                   "count": 2, "tcp": True, "udp": True, "ports": [
             {"port": 47984, "published": 47984, "address": "203.0.113.10:47984", "tcp": True, "udp": True},
             {"port": 47989, "published": 47989, "address": "203.0.113.10:47989", "tcp": True, "udp": True}]}])
 

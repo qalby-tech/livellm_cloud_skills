@@ -14,13 +14,14 @@ Claude Code users get the update only when the version changes.
   ask the user for other numbers; "taken just now by another save" is retried
   once. A saved group keeps its numbers when sent back as read.
   references/machines.md "Ports published together". Needs LiveLLM API
-  0.103.6 or newer; `node-ports` on an older one says so.
-- `connect` gives a mirrored group's ports the group's protocols.
+  0.103.7 or newer; `node-ports` on an older one says so.
+- `connect` shows a mirrored group's `count` and protocols (what a set sends
+  back to keep its numbers), and gives its ports the group's protocols.
 - A Windows machine's screen server: `llc.py screen-server ID` (working,
   installing, failed, none, unsupported, with what to do next) and `llc.py
   screen-server-install ID --yes` (a machine made before it, or a failed
   install tried again); references/machines.md "A Windows machine's screen
-  server". Needs LiveLLM API 0.103.6 or newer.
+  server". Needs LiveLLM API 0.103.7 or newer.
 - Devices are USB only: a machine's GPU is its `gpu` field. A GPU named in
   `devices` is refused (422 `gpu_not_a_device`), and the script says how to
   give it with `gpu` instead; `gpu_not_rented` is gone.

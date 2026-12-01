@@ -1408,7 +1408,14 @@ def group_addresses(vm, host):
             ports.append(e)
         entry = {"name": g.get("name"), "offset": off, "ports": ports}
         if g.get("mirrored"):
+            # what a set sends back to keep the group's numbers: its count
+            # (and its protocols, as saved)
             entry["mirrored"] = True
+            if isinstance(g.get("count"), int):
+                entry["count"] = g["count"]
+            for k in ("tcp", "udp"):
+                if g.get(k):
+                    entry[k] = True
         if g.get("allowCIDRs"):
             entry["allowCIDRs"] = g["allowCIDRs"]
         groups.append(entry)
@@ -3112,7 +3119,7 @@ def gpu_driver_install(args):
 #
 # A Windows machine with a GPU draws its desktop on the card, which the
 # machine's built-in screen doesn't show; the screen server inside it shows
-# that desktop instead. Every Windows machine made on LiveLLM API 0.103.6 or
+# that desktop instead. Every Windows machine made on LiveLLM API 0.103.7 or
 # newer has it; screen-server-install puts it on one made before, or tries a
 # failed install again. Nothing restarts.
 
@@ -3133,7 +3140,7 @@ def screen_server_problem(p, wid):
     the user's call; everything else keeps the API's words."""
     if p.status == 404 and "page not found" in p.message.lower():
         return Problem("the screen server isn't available on this LiveLLM",
-                       "tell the user; it needs LiveLLM API 0.103.6 or newer", EXIT_USER, 404)
+                       "tell the user; it needs LiveLLM API 0.103.7 or newer", EXIT_USER, 404)
     if p.status == 409 and p.refusal == "machine_unreachable":
         return Problem(p.message, f"LiveLLM can't get onto this machine yet: ask the user whether to restart it once "
                        f"(llc.py restart {wid} --yes), then run this again; never restart it without their go",
