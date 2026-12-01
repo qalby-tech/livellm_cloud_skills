@@ -5,16 +5,32 @@ every changed skill's `SKILL.md` together, add an entry below, then tag
 `vX.Y.Z`. CI checks the skills and attaches a zip of each one to the release.
 Claude Code users get the update only when the version changes.
 
-## Unreleased
+## 1.23.0
 
+- Static port groups: a mirrored group names its exact numbers (`ports`, no
+  `count`) or lets LiveLLM pick them (`count`, no `ports`: Dynamic). `llc.py
+  node-ports` reads the port range and this workspace's numbers in use. The
+  refusals 422 `group_ports_outside_range` and 409 `group_ports_taken` say to
+  ask the user for other numbers; "taken just now by another save" is retried
+  once. A saved group keeps its numbers when sent back as read.
+  references/machines.md "Ports published together". Needs LiveLLM API
+  0.103.6 or newer; `node-ports` on an older one says so.
+- `connect` gives a mirrored group's ports the group's protocols.
+- A Windows machine's screen server: `llc.py screen-server ID` (working,
+  installing, failed, none, unsupported, with what to do next) and `llc.py
+  screen-server-install ID --yes` (a machine made before it, or a failed
+  install tried again); references/machines.md "A Windows machine's screen
+  server". Needs LiveLLM API 0.103.6 or newer.
 - Devices are USB only: a machine's GPU is its `gpu` field. A GPU named in
   `devices` is refused (422 `gpu_not_a_device`), and the script says how to
   give it with `gpu` instead; `gpu_not_rented` is gone.
 - Game streaming: Moonlight with Sunshine or Apollo takes a mirrored port
-  group of 27 (TCP and UDP) with the server's base port set to the group's
-  first number plus 5, because the server tells Moonlight its own port
-  numbers when a stream starts. Also: return a Remote Desktop session to the
-  console before streaming, and make the virtual display the only display.
+  group of 27 (TCP and UDP), because the server tells Moonlight its own port
+  numbers when a stream starts: a Static group of the server's own ports when
+  the port range holds them, else a Dynamic one with the server's base port
+  set to the group's first number plus 5. Also: return a Remote Desktop
+  session to the console before streaming, and make the virtual display the
+  only display.
 
 ## 1.22.0
 

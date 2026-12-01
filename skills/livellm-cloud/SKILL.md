@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs outbound HTTPS to the LiveLLM Cloud API and Python 3.9 or newer. Signs in through a one-click approval link, or uses LIVELLM_API_KEY for unattended runs.
 metadata:
   author: LiveLLM
-  version: 1.22.0
+  version: 1.23.0
   documentation: https://docs.live-llm.com
 ---
 
@@ -108,9 +108,10 @@ runs with nobody present the user can set `LIVELLM_API_KEY` instead, and
 | A Linux desktop that starts in seconds, one for each task or agent | Desktop App (`desktop`) | `references/machines.md` |
 | One of the cluster's USB controllers or devices on a machine; a machine's time zone | Machine `"devices"` (`devices` lists them), `"timeZone"` | `references/machines.md` |
 | A GPU rented by the hour, or booked, for a machine or for apps; several GPUs together | `gpu-models`, `gpu-rent`, then `"gpu"` on the machine or app (rule 12) | `references/gpus.md` |
-| Ports published together on a machine: game streaming (Moonlight with Sunshine or Apollo: a mirrored group of 27), an FTP range | Machine `"portGroups"` | `references/machines.md` |
+| Ports published together on a machine: game streaming (Moonlight with Sunshine or Apollo: a mirrored group of 27), an FTP range; exact numbers (Static) or picked (Dynamic) | Machine `"portGroups"`; `llc.py node-ports` | `references/machines.md` |
 | Machines that talk to each other at fixed private addresses, on any port | Machine `"privateAddress"` (automatic where offered; `create --private-address`, `--no-private-network`) | `references/machines.md` |
 | The user to watch a screen, or take it over | Screen link (`share`) | `references/machines.md` |
+| A Windows machine with a GPU: its desktop on the screen | Screen server (`screen-server`, `screen-server-install`) | `references/machines.md` |
 | A service or site online, from an image or a Git repo, one service or several; a raw TCP/UDP port (game server, VPN) | Composable App (`pod`) | `references/apps.md` |
 | A site automated, logged into, scraped or tested in real Chrome | Browser (`browser`) | `references/browsers.md` |
 | A site that blocks Chrome as a bot or says "VPN" when there is none | Camoufox browser (`create browser --engine camoufox`) | `references/browsers.md` |
