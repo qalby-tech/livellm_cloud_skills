@@ -179,6 +179,16 @@ class PortGroupsOnConnect(Stand):
         self.assertEqual(llc.group_addresses(None, "203.0.113.10"), [])
 
 
+class StaticGroups(unittest.TestCase):
+
+    def test_a_static_group_is_published_at_its_own_numbers(self):
+        vm = {"portGroups": [{"name": "stream", "mirrored": True, "count": 2, "tcp": True, "udp": True, "offset": 0,
+                              "ports": [{"port": 47984}, {"port": 47989}]}]}
+        self.assertEqual(llc.group_addresses(vm, "203.0.113.10"), [{"name": "stream", "offset": 0, "mirrored": True, "ports": [
+            {"port": 47984, "published": 47984, "address": "203.0.113.10:47984", "tcp": True, "udp": True},
+            {"port": 47989, "published": 47989, "address": "203.0.113.10:47989", "tcp": True, "udp": True}]}])
+
+
 class MachineTimeZone(Stand):
 
     def test_a_set_never_sends_a_machines_time_zone(self):
@@ -235,6 +245,27 @@ class Refusals(unittest.TestCase):
 
     def test_a_port_taken_just_now_is_sent_again(self):
         p = llc.http_problem(409, {"error": "port 37984 was taken just now by another save: save again"})
+        self.assertIn("retry once", p.next)
+
+    def test_a_static_group_outside_the_range_asks_for_other_numbers(self):
+        msg = "Group stream: ports 47984, 47989 are outside the port range 30000-32767."
+        p = llc.http_problem(422, {"error": msg, "code": "group_ports_outside_range"})
+        self.assertEqual((p.code, p.status, p.message, p.refusal), (llc.EXIT_USER, 422, msg, "group_ports_outside_range"))
+        self.assertIn("llc.py node-ports", p.next)
+        self.assertIn("Dynamic group", p.next)
+        self.assertNotIn("retry", p.next)
+
+    def test_a_static_group_on_numbers_in_use_is_never_sent_unchanged(self):
+        msg = "Group stream: port 30005 is in use."
+        p = llc.http_problem(409, {"error": msg, "code": "group_ports_taken"})
+        self.assertEqual((p.code, p.status, p.message), (llc.EXIT_USER, 409, msg))
+        self.assertIn("never send it again unchanged", p.next)
+        self.assertNotIn("retry", p.next)
+
+    def test_a_static_number_taken_just_now_is_sent_again(self):
+        msg = "Port 30005 was taken just now by another save: save again."
+        p = llc.http_problem(409, {"error": msg, "code": "group_ports_taken"})
+        self.assertEqual((p.code, p.message), (llc.EXIT_BUSY, msg))
         self.assertIn("retry once", p.next)
 
     def test_past_the_ports_a_machine_publishes(self):

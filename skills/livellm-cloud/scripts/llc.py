@@ -10,6 +10,7 @@ code: 2 the user must act, 3 not ready yet, 4 busy, 1 anything else.
     llc.py hosts                               (where resources can run: ids, regions, free room)
     llc.py cores                               (dedicated cores: the clock speeds there are, their CPU model, what fits)
     llc.py devices                             (the USB devices a machine can be given: a controller, one device)
+    llc.py node-ports                          (the port range for port groups, and this workspace's numbers in use)
     llc.py create TYPE --json FILE --yes
     llc.py create browser --json FILE --engine chrome|camoufox --yes
     llc.py create apps --json FILE --yes       (several apps and their databases, linked)
@@ -51,6 +52,8 @@ code: 2 the user must act, 3 not ready yet, 4 busy, 1 anything else.
     llc.py monitoring [ID] [--range 15m|1h|6h|24h|7d]
     llc.py gpu-driver ID                       (a machine's NVIDIA driver: working, installing, restart-needed, failed…)
     llc.py gpu-driver-install ID --yes         (put the driver program on a machine made before it, or try again)
+    llc.py screen-server ID                    (a Windows machine's screen server: working, installing, failed, none)
+    llc.py screen-server-install ID --yes      (put the screen server on a Windows machine made before it, or try again)
     llc.py alerts ID                           (a resource's alert settings: which alerts, at what level)
     llc.py alerts-set ID [--down usual|off] [--cpu usual|off|N] [--memory usual|off|N]
                    [--disk usual|off|N] [--gpu usual|off] --yes   (an owner's; N a percent, 50-99)
@@ -236,7 +239,7 @@ def status_problem(status, payload):
     machine = cores_problem(status, code, message, payload)
     if machine:
         return machine
-    machine = machine_problem(status, message)
+    machine = machine_problem(status, message, code)
     if machine:
         return machine
     if status == 504 and code == "machine_unreachable":
@@ -599,6 +602,11 @@ DEVICE_TAKEN = ("is in use by another machine", "no node of this cluster has one
 GROUP_UNPLACED = ("no free place on this cluster for group", "free ports in a row are left on this cluster",
                   "would be published at", "can't grow", "is held by something else now", "the cluster publishes ports in")
 PORT_CAP = "a machine publishes at most"
+# A Static group's named numbers: outside the cluster's port range (422), or
+# held by something else (409); the same 409 code says "taken just now by
+# another save", which goes once more as it was.
+GROUP_OUTSIDE = "group_ports_outside_range"
+GROUP_TAKEN = "group_ports_taken"
 NO_PORT_GROUPS = "port groups aren't available on this install"
 
 
@@ -727,12 +735,23 @@ PRIVATE_FIELDS = ("privateNetwork", "privateAddress")
 MACHINE_TYPES = ("vm-ubuntu", "vm-ubuntu-desktop", "vm-windows")
 
 
-def machine_problem(status, message):
-    """A machine's devices or port groups refused, known by the API's words,
-    with what to do; None for any other answer. A device or a published port
-    is shared with every workspace, so the agent never frees one: the user
-    decides."""
+def machine_problem(status, message, code=""):
+    """A machine's devices or port groups refused, known by the API's words
+    or code, with what to do; None for any other answer. A device or a
+    published port is shared with every workspace, so the agent never frees
+    one: the user decides."""
     low = message.lower()
+    if status == 409 and "taken just now by another save" in low:
+        return Problem(message, "another save took that number at the same moment: retry once, the same change as "
+                       "it was", EXIT_BUSY, status)
+    if status == 422 and code == GROUP_OUTSIDE:
+        return Problem(message, "a Static group's ports must be inside the port range the message names (llc.py "
+                       "node-ports): tell the user, and ask for other numbers, or a Dynamic group (count, no ports)",
+                       EXIT_USER, status)
+    if status == 409 and code == GROUP_TAKEN:
+        return Problem(message, "those numbers are in use: tell the user, and ask for other numbers (llc.py node-ports "
+                       "lists this workspace's own), or a Dynamic group (count, no ports); never send it again "
+                       "unchanged", EXIT_USER, status)
     if status == 403 and DEVICE_NOT_OFFERED in low:
         return Problem(message, "this device isn't offered to this workspace, and no permission changes that: tell the "
                        "user, and stop; llc.py devices lists the ones a machine here can have", EXIT_USER, status)
@@ -1350,11 +1369,25 @@ def devices(_args):
     out(answer)
 
 
+def node_ports(_args):
+    """The port range a port group's numbers come from, and the numbers in it
+    this workspace holds (with the machine and group). Other workspaces'
+    numbers are never listed, so a number missing here may still be taken."""
+    try:
+        answer = request("GET", "/v1/node-ports", token=token())
+    except Problem as p:
+        if p.status != 404:
+            raise
+        raise Problem("this LiveLLM doesn't show its port range yet", "use a Dynamic group (count, no ports), and tell "
+                      "the user if they wanted exact numbers", EXIT_USER, 404) from None
+    out(answer)
+
+
 def group_addresses(vm, host):
     """Where a machine's port groups are reached from outside: each port at
     its number plus its group's offset, on the host of the machine's own
     address ("" while it has none). A group whose ports the platform hasn't
-    given yet (a mirrored one being made) is listed with none."""
+    given yet (a Dynamic one being made) is listed with none."""
     groups = []
     for g in (vm or {}).get("portGroups") or []:
         if not isinstance(g, dict):
@@ -1365,8 +1398,11 @@ def group_addresses(vm, host):
             n = p.get("port") if isinstance(p, dict) else None
             if not isinstance(n, int) or not n:
                 continue
-            udp = bool(p.get("udp"))
-            e = {"port": n, "published": n + off, "tcp": bool(p.get("tcp")) or not udp, "udp": udp}
+            # a mirrored group's protocols are the group's (a Static group's
+            # ports name none of their own)
+            src = g if g.get("mirrored") and not (p.get("tcp") or p.get("udp")) else p
+            udp = bool(src.get("udp"))
+            e = {"port": n, "published": n + off, "tcp": bool(src.get("tcp")) or not udp, "udp": udp}
             if host:
                 e["address"] = f"[{host}]:{n + off}" if ":" in host else f"{host}:{n + off}"
             ports.append(e)
@@ -3072,6 +3108,65 @@ def gpu_driver_install(args):
     out(res)
 
 
+# --- A Windows machine's screen server -----------------------------------------
+#
+# A Windows machine with a GPU draws its desktop on the card, which the
+# machine's built-in screen doesn't show; the screen server inside it shows
+# that desktop instead. Every Windows machine made on LiveLLM API 0.103.6 or
+# newer has it; screen-server-install puts it on one made before, or tries a
+# failed install again. Nothing restarts.
+
+SCREEN_NEXT = {
+    "none": "llc.py screen-server-install ID --yes puts it on the machine (one made before it); nothing restarts",
+    "failed": "tell the user, with the detail and log; llc.py screen-server-install ID --yes tries again",
+    "installing": "wait; read it again in a few minutes",
+}
+
+
+def screen_server_path(wid):
+    return f"{workload_path(wid)}/screen-server"
+
+
+def screen_server_problem(p, wid):
+    """A LiveLLM without the routes (its router's 404 page) says so; a machine
+    LiveLLM can't get onto yet (409 machine_unreachable) needs one restart,
+    the user's call; everything else keeps the API's words."""
+    if p.status == 404 and "page not found" in p.message.lower():
+        return Problem("the screen server isn't available on this LiveLLM",
+                       "tell the user; it needs LiveLLM API 0.103.6 or newer", EXIT_USER, 404)
+    if p.status == 409 and p.refusal == "machine_unreachable":
+        return Problem(p.message, f"LiveLLM can't get onto this machine yet: ask the user whether to restart it once "
+                       f"(llc.py restart {wid} --yes), then run this again; never restart it without their go",
+                       EXIT_USER, 409)
+    return p
+
+
+def with_screen_next(answer, wid):
+    nxt = SCREEN_NEXT.get((answer or {}).get("state"))
+    if nxt:
+        answer = dict(answer, next=nxt.replace("ID", wid))
+    return answer
+
+
+def screen_server(args):
+    """A Windows machine's screen server: its state, a detail and the end of
+    its log."""
+    try:
+        out(with_screen_next(request("GET", screen_server_path(args.id), token=token(), timeout=180), args.id))
+    except Problem as p:
+        raise screen_server_problem(p, args.id) from None
+
+
+def screen_server_install(args):
+    """Put the screen server on a running Windows machine and start it; the
+    answer comes in about a minute (installing)."""
+    try:
+        res = request("POST", screen_server_path(args.id), token=token(), timeout=300)
+    except Problem as p:
+        raise screen_server_problem(p, args.id) from None
+    out(dict(res or {}, next=f"llc.py screen-server {args.id} in a few minutes shows how it goes"))
+
+
 # --- GPUs: rented by the minute, or booked for whole hours ------------------
 #
 # Renting spends the user's money, so every command that rents, books, extends
@@ -3374,6 +3469,7 @@ def main():
     sub.add_parser("hosts", help="where resources can run: each host's id, region and free room").set_defaults(fn=hosts)
     sub.add_parser("cores", help="dedicated cores: the clock speeds a machine may ask for, their CPU model, and how many fit").set_defaults(fn=cores)
     sub.add_parser("devices", help="the devices a machine can be given (a GPU, a USB controller), and how many are free").set_defaults(fn=devices)
+    sub.add_parser("node-ports", help="the port range for port groups, and this workspace's numbers in use").set_defaults(fn=node_ports)
 
     create_p = sub.add_parser("create", help="create a resource from a JSON file (type apps: several at once, with their databases)")
     create_p.add_argument("type")
@@ -3595,6 +3691,15 @@ def main():
     gdi_p.add_argument("id")
     gdi_p.add_argument("--yes", action="store_true", required=True, help="the user asked for this")
     gdi_p.set_defaults(fn=gpu_driver_install)
+
+    ss_p = sub.add_parser("screen-server", help="a Windows machine's screen server: working, installing, failed, none")
+    ss_p.add_argument("id")
+    ss_p.set_defaults(fn=screen_server)
+
+    ssi_p = sub.add_parser("screen-server-install", help="put the screen server on a running Windows machine, or try a failed install again")
+    ssi_p.add_argument("id")
+    ssi_p.add_argument("--yes", action="store_true", required=True, help="the user asked for this")
+    ssi_p.set_defaults(fn=screen_server_install)
 
     gm_p = sub.add_parser("gpu-models", help="the GPUs to rent: each model's price an hour and how many are free")
     gm_p.add_argument("--from", dest="from_", help="with --to: free GPUs in each whole UTC hour from this one")

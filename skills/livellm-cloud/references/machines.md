@@ -222,6 +222,31 @@ any browser to see and use that screen, for 15 minutes. For a link that lasts
 longer, only lets them watch, or that you can close, make a screen link
 (below).
 
+### A Windows machine's screen server
+
+A Windows machine with a GPU draws its desktop on the card, which its
+built-in screen doesn't show. Its screen server shows that desktop on the
+console's screen, the computer tool and screen links; with an NVIDIA GPU whose
+driver works, it adds a virtual monitor on the card. Every Windows machine
+made on LiveLLM API 0.103.6 or newer has it:
+
+```
+python3 scripts/llc.py screen-server win-1
+```
+
+`state` is `working` (`detail` says what is set up), `installing` (read again
+in a few minutes), `failed` (tell the user, with `detail` and `log`), `none`
+(a machine made before it), or `unsupported` (not a Windows machine: its
+screen needs none). For `none`, and to try a failed install again, with the
+user's go:
+
+```
+python3 scripts/llc.py screen-server-install win-1 --yes
+```
+
+The machine must be running; it answers in about a minute (`installing`), and
+nothing restarts.
+
 ## Only one agent per machine
 
 When you work a machine's screen, run commands on it or share its screen, it
@@ -313,40 +338,75 @@ FTP, SIP), put them in a group, `"portGroups"` in the create file or a set's
 
 ```json
 "portGroups": [
-  { "name": "stream", "mirrored": true, "count": 27, "tcp": true, "udp": true,
+  { "name": "stream", "mirrored": true, "tcp": true, "udp": true,
+    "ports": [{ "port": 30100 }, { "port": 30101 }, { "port": 30102 }],
     "allowCIDRs": ["203.0.113.7/32"] },
-  { "name": "ftp", "mirrored": true, "count": 10 }
+  { "name": "ftp", "mirrored": true, "count": 10 },
+  { "name": "web", "ports": [{ "port": 8080, "tcp": true }, { "port": 8443, "tcp": true }] }
 ]
 ```
 
-**Game streaming (Moonlight with Sunshine or Apollo).** Use a mirrored group of
-27, TCP and UDP, as above: the server tells Moonlight its own port numbers when
-a stream starts, so they must be the same inside and out. Its ports are its
-base port minus 5 to plus 21, so once `connect` shows the group's numbers (say
-30001-30027), set the server's base port (Configuration, Network, Port) to the
-first number plus 5 (30006) and restart it; the user adds the PC in Moonlight
-as the machine's host and that port (`host:30006`). Streaming needs the
-desktop on the machine's own screen: if the user is signed in over Remote
-Desktop, the stream fails until that session returns to the console
-(`tscon %sessionname% /dest:console`, as administrator). With no monitor on
-the GPU, the server's virtual display must be the only display while
-streaming (Sunshine and Apollo: `dd_configuration_option =
-ensure_only_display` in its config).
+**Shifted** (no `mirrored`). The group keeps its ports' numbers inside the
+machine and is published at those numbers plus one offset LiveLLM picks, so
+the gaps between them stay (a port with neither `tcp` nor `udp` is TCP).
 
-A group keeps its ports' numbers inside the machine and is published at those
-numbers plus one offset LiveLLM picks, so the gaps between them stay (a port
-with neither `tcp` nor `udp` is TCP). A `mirrored` group is published at the
-same numbers inside and out, which LiveLLM picks: `count` of them (1 to 64,
-all `tcp`, `udp` or both as the group says; TCP when neither). A group is open
-to any address unless its `allowCIDRs` names some: give it the user's
-addresses unless they asked for it open to anyone (rule 5). Up to 8 groups; a
-machine publishes at most 64 ports, SSH and its groups included.
+**Mirrored.** Published at the same numbers inside and out, all `tcp`, `udp`
+or both as the group says (TCP when neither). Allocation:
+
+- **Dynamic**: `count` and no `ports` (1 to 64). LiveLLM picks that many free
+  numbers in a row.
+- **Static**: `ports` and no `count`. The exact numbers named, `{ "port": N }`
+  each, protocols on the group. Each must be inside the cluster's port range
+  and free.
+
+```
+python3 scripts/llc.py node-ports
+# {"from": 30000, "to": 32767, "inUse": [{"port": 30001, "resource": "box", "group": "stream"}, …]}
+```
+
+`node-ports` gives the range and the numbers this workspace holds, with the
+machine and group. Other workspaces' numbers are not listed: a number missing
+from `inUse` may still be taken. A Static group outside the range is 422
+`group_ports_outside_range`; on a number in use, 409 `group_ports_taken`. Both
+name every refused number.
+
+**Once saved**, a mirrored group is read back with both `count` and `ports`,
+and keeps its numbers when sent back as read, or with `count` alone (a
+different `count` grows or cuts it). `ports` with no `count` names new
+numbers: the group is placed again. So when you change a saved Dynamic group,
+keep its `count`; dropping it moves the group to the numbers in `ports`.
+
+A group is open to any address unless its `allowCIDRs` names some: give it the
+user's addresses unless they asked for it open to anyone (rule 5). Up to 8
+groups; a machine publishes at most 64 ports, SSH and its groups included.
 
 `python3 scripts/llc.py connect ID` lists where each one is published:
 `portGroups[].ports[]` has `port` (inside), `published` and `address`. Give
-the user those addresses. A group's offset stays for its life; a port added to it later
-that can't take the same offset is refused. A set that leaves `portGroups` out
-keeps them, and `[]` removes them all.
+the user those addresses. A shifted group's offset stays for its life; a port
+added to it later that can't take the same offset is refused. A group switched
+between shifted and mirrored is placed again, as a new group. A set that
+leaves `portGroups` out keeps them, and `[]` removes them all.
+
+**Game streaming (Moonlight with Sunshine or Apollo).** The server tells
+Moonlight its own port numbers when a stream starts, so its 27 ports (its base
+port minus 5 to plus 21, TCP and UDP) must be mirrored. Read `node-ports`
+first:
+
+- **The range holds the server's own ports** (the default base 47989:
+  47984-48010). Use a Static group of those 27 numbers, TCP and UDP, and leave
+  the server's base port as it is. The user adds the PC in Moonlight as the
+  machine's host.
+- **Otherwise** use a Dynamic group, `"count": 27`, TCP and UDP. Once
+  `connect` shows its numbers (say 30001-30027), set the server's base port
+  (Configuration, Network, Port) to the first number plus 5 (30006) and
+  restart the server; the user adds the PC as `host:30006`.
+
+Streaming needs the desktop on the machine's own screen: if the user is signed
+in over Remote Desktop, the stream fails until that session returns to the
+console (`tscon %sessionname% /dest:console`, as administrator). With no
+monitor on the GPU, the server's virtual display must be the only display
+while streaming (Sunshine and Apollo: `dd_configuration_option =
+ensure_only_display` in its config).
 
 ## Inside the workspace
 
@@ -443,7 +503,11 @@ Changing it (`set` with `{"vm": {"placement": …}}`, a Desktop App `{"desktop":
   with `start <id>` (or Start on its page in the console), and give it
   `"stopAfter": "off"` on a save if it should keep running.
 - **The screen is black.** It is asleep. Send a `mouse_move` or a `key`, wait a
-  moment, then take the screenshot again.
+  moment, then take the screenshot again. On a Windows machine with a GPU,
+  still black: read `screen-server ID` (above).
+- **409 `machine_unreachable` from `screen-server`.** LiveLLM can't get onto
+  the machine yet. Ask the user whether to restart it once, then read it
+  again.
 - **The screen asks for a password.** It is locked, and that is the user's to
   type. Make a control link (`share ID --control`) and let them type it rather
   than guessing.
@@ -486,6 +550,10 @@ Changing it (`set` with `{"vm": {"placement": …}}`, a Desktop App `{"desktop":
   can't grow, more numbers than the cluster publishes). Tell the user what it
   says. A group removed and added again is published at new numbers: only with
   their agreement. "Taken just now by another save" goes once more as it was.
+- **422 `group_ports_outside_range` or 409 `group_ports_taken`.** A Static
+  group's numbers are outside the range or in use. Tell the user, with
+  `node-ports`; ask for other numbers or a Dynamic group (`count`). Never send
+  it again unchanged.
 - **422 "… would publish 70 ports; a machine publishes at most 64".** Ask the
   user which ports to leave out.
 - **409 "This server is full: it has no room for this machine."** or **"No
