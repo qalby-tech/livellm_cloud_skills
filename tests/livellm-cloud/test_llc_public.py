@@ -40,6 +40,12 @@ WORKSPACE = {"name": "acme", "publicSwitch": True, "publicDefault": True, "publi
         {"id": "kept", "type": "vm-ubuntu", "vm": {"public": False, "allowCIDRs": ["198.51.100.7/32"]}},
         {"id": "shut", "type": "vm-ubuntu", "vm": {"public": True}},
         {"id": "site", "type": "pod", "pod": {"image": "nginx"}},
+        # a desktop made before the switch: reads true, its 3389 not published
+        {"id": "desk", "type": "vm-ubuntu-desktop", "vm": {"public": True, "allowCIDRs": ["198.51.100.0/24"]}},
+        # a desktop Public was turned on for: 3389 published
+        {"id": "win", "type": "vm-windows", "vm": {"public": True, "allowCIDRs": ["198.51.100.0/24"]}},
+        # a desktop with no networks let in: the status can't tell
+        {"id": "dark", "type": "vm-ubuntu-desktop", "vm": {"public": True}},
     ]}}
 # The same workspace from a LiveLLM without the setting.
 OLD = {"name": "acme", "spec": {"workloads": [{"id": "web", "type": "vm-ubuntu", "vm": {}}]}}
@@ -49,6 +55,12 @@ STATUS = {"workloads": [
      "addresses": {"public": {"host": "203.0.113.34", "mode": "dedicated", "ssh": {"port": 22}}}},
     {"id": "box", "type": "vm-ubuntu", "phase": "Running", "ready": True, "addresses": {}},
     {"id": "shut", "type": "vm-ubuntu", "phase": "Running", "ready": True, "addresses": {}},
+    {"id": "desk", "type": "vm-ubuntu-desktop", "phase": "Running", "ready": True, "ssh": "",
+     "addresses": {"public": {"host": "192.0.2.1", "mode": "shared", "ssh": {"port": 30022}}}},
+    {"id": "win", "type": "vm-windows", "phase": "Running", "ready": True, "ssh": "",
+     "addresses": {"public": {"host": "192.0.2.1", "mode": "shared", "ssh": {"port": 30023},
+                              "rdp": {"port": 30024}}}},
+    {"id": "dark", "type": "vm-ubuntu-desktop", "phase": "Running", "ready": True, "addresses": {}},
 ]}
 
 # Each refusal as the API sends it: code -> (status, its words).
@@ -70,6 +82,7 @@ class FakeAPI:
     def __init__(self):
         self.calls = []
         self.workspace = copy.deepcopy(WORKSPACE)
+        self.status = copy.deepcopy(STATUS)
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -81,7 +94,7 @@ class FakeAPI:
                 if self.command == "GET" and self.path == "/v1/workspace":
                     payload = fake.workspace
                 elif self.command == "GET" and self.path == "/v1/status":
-                    payload = STATUS
+                    payload = fake.status
                 elif self.command == "POST" and self.path.endswith("/connect"):
                     payload = {"type": "vm-ubuntu", "token": "t"}
                 else:
@@ -376,6 +389,81 @@ class PublicAddressTest(unittest.TestCase):
         self.assertIn("Public: Off", res["outside"])
         res, _ = self.connect("shut")
         self.assertIn("no networks are let in", res["outside"])
+
+    # --- a desktop made before the switch: Remote Desktop ---
+
+    def test_a_desktop_made_before_the_switch_says_remote_desktop_isnt_published(self):
+        res, _ = self.public("desk", yes=False)
+        self.assertIn("Remote Desktop (3389) isn't published", res["remoteDesktop"])
+        self.assertIn("public desk --off --yes, then llc.py public desk --on --yes", res["remoteDesktop"])
+        self.assertIn("new numbers", res["remoteDesktop"])
+        res, _ = self.public("desk", on=True)
+        self.assertEqual(res["already"], "on")
+        self.assertIn("isn't published", res["remoteDesktop"])
+        res, _ = self.public("desk", on=True, allow="203.0.113.0/24")
+        self.assertEqual(self.sent()[2], {"vm": {"allowCIDRs": ["203.0.113.0/24"]}})
+        self.assertIn("isn't published", res["remoteDesktop"])
+        res, _ = self.connect("desk")
+        self.assertIn("isn't published", res["remoteDesktop"])
+
+    def test_a_desktop_with_remote_desktop_published_says_nothing(self):
+        for res, _ in (self.public("win", yes=False), self.public("win", on=True), self.connect("win"),
+                       self.public("web", yes=False)):
+            self.assertNotIn("remoteDesktop", res)
+
+    def test_a_desktop_the_status_cant_tell_says_what_to_look_for(self):
+        res, _ = self.public("dark", yes=False)
+        self.assertNotIn("remoteDesktop", res)
+        res, _ = self.public("dark", on=True, allow="203.0.113.0/24")
+        self.assertIn("if llc.py connect dark shows addresses.public with no rdp", res["remoteDesktop"])
+
+    def test_remote_desktop_where_the_switch_is_off_says_so(self):
+        self.fake.workspace["publicSwitch"] = False
+        res, _ = self.public("desk", yes=False)
+        self.assertIn("can't be published here yet", res["remoteDesktop"])
+        self.assertNotIn("--off", res["remoteDesktop"])
+
+    # --- what turning it off gives up ---
+
+    def test_off_says_its_own_address_is_let_go(self):
+        _, problem = self.public("web", off=True, yes=False)
+        self.assertIn("203.0.113.34 is let go", problem.next)
+        self.assertIn("another account after a day", problem.next)
+        res, _ = self.public("web", off=True)
+        self.assertIn("203.0.113.34 is let go", res["note"])
+
+    def test_off_on_a_shared_address_says_new_numbers_and_mirrored_groups(self):
+        self.fake.workspace["spec"]["workloads"][0]["vm"].pop("publicAddress")
+        self.fake.workspace["spec"]["workloads"][0]["vm"]["portGroups"] = [
+            {"name": "stream", "mirrored": True, "count": 3, "ports": [{"port": 30100}]}]
+        _, problem = self.public("web", off=True, yes=False)
+        self.assertIn("new numbers", problem.next)
+        self.assertIn("public_ports_taken", problem.next)
+        self.assertNotIn("let go", problem.next)
+        res, _ = self.public("web", off=True)
+        self.assertTrue(res["note"].startswith("Turned on again"))
+        self.assertIn("public_ports_taken", res["note"])
+
+    # --- port groups on a dedicated address ---
+
+    def test_connect_gives_a_shifted_group_its_real_numbers_on_a_dedicated_address(self):
+        self.fake.workspace["spec"]["workloads"][0]["vm"]["portGroups"] = [
+            {"name": "web", "offset": 30000, "ports": [{"port": 8080, "tcp": True}]}]
+        res, _ = self.connect("web")
+        (group,) = res["portGroups"]
+        self.assertEqual(group["offset"], 0)
+        self.assertEqual(group["ports"][0]["published"], 8080)
+        self.assertEqual(group["ports"][0]["address"], "203.0.113.34:8080")
+
+    def test_connect_keeps_the_offset_on_a_shared_address(self):
+        self.fake.workspace["spec"]["workloads"][0]["vm"].pop("publicAddress")
+        self.fake.workspace["spec"]["workloads"][0]["vm"]["portGroups"] = [
+            {"name": "web", "offset": 30000, "ports": [{"port": 8080, "tcp": True}]}]
+        self.fake.status["workloads"][0]["addresses"]["public"].update(
+            {"host": "192.0.2.1", "mode": "shared", "ssh": {"port": 30022}})
+        res, _ = self.connect("web")
+        (group,) = res["portGroups"]
+        self.assertEqual(group["ports"][0]["address"], "192.0.2.1:38080")
 
     # --- refusals ---
 

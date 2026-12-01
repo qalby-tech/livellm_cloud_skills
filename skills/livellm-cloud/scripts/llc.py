@@ -1269,6 +1269,55 @@ def open_note(wid):
             "203.0.113.0/24 --yes")
 
 
+# Machines whose desktop Remote Desktop serves: their 3389 is published from
+# outside only when Public was turned on for them (stored true), never for one
+# made before the switch that merely reads true.
+DESKTOP_MACHINES = ("vm-ubuntu-desktop", "vm-windows")
+
+
+def off_loss(vm):
+    """What turning a machine's Public off gives up, for the user to hear
+    before agreeing: its own address where it has one, else its port
+    numbers; and a mirrored group's numbers."""
+    vm = vm if isinstance(vm, dict) else {}
+    if vm.get("publicAddress"):
+        text = (f"its own address {vm['publicAddress']} is let go and may go to another account after a day; "
+                "turned on again it may get another address, or none if none is free (public_address_none_left)")
+    else:
+        text = "turned on again, its ports get new numbers"
+    if any(isinstance(g, dict) and g.get("mirrored") for g in vm.get("portGroups") or []):
+        text += ("; a mirrored port group's numbers may be taken meanwhile, and turning it on is then refused "
+                 "(public_ports_taken)")
+    return text
+
+
+def rdp_note(w, live, switch, unsure=False):
+    """Why a desktop machine's Remote Desktop isn't published from outside
+    although Public reads on: it was made before the switch, and only turning
+    Public on (off, then on) publishes 3389. None when it is published, or
+    when the status can't tell (unsure: say what to look for instead)."""
+    if not isinstance(w, dict) or w.get("type") not in DESKTOP_MACHINES:
+        return None
+    vm = w.get("vm") if isinstance(w.get("vm"), dict) else {}
+    if vm.get("public") is False:
+        return None
+    outside = (((live or {}).get("addresses") or {}).get("public") or {})
+    if outside.get("rdp"):
+        return None
+    if not outside and not unsure:
+        return None
+    wid = w.get("id")
+    if switch is False:
+        fix = "it can't be published here yet: tell the user"
+    else:
+        fix = (f"to publish it, with the user's agreement: llc.py public {wid} --off --yes, then llc.py public {wid} "
+               f"--on --yes; tell them first that {off_loss(vm)}")
+    if outside:
+        return f"Remote Desktop (3389) isn't published from outside: Public was on before it could be set; {fix}"
+    return (f"if llc.py connect {wid} shows addresses.public with no rdp, Remote Desktop (3389) isn't published from "
+            f"outside: Public was on before it could be set; {fix}")
+
+
 def public_known(ws):
     return isinstance(ws, dict) and "publicSwitch" in ws
 
@@ -1513,16 +1562,18 @@ def node_ports(_args):
     out(answer)
 
 
-def group_addresses(vm, host):
+def group_addresses(vm, host, dedicated=False):
     """Where a machine's port groups are reached from outside: each port at
     its number plus its group's offset, on the host of the machine's own
-    address ("" while it has none). A group whose ports the platform hasn't
-    given yet (a Dynamic one being made) is listed with none."""
+    address ("" while it has none). On a dedicated address (the machine's
+    own) every group answers at its real numbers, offset 0. A group whose
+    ports the platform hasn't given yet (a Dynamic one being made) is listed
+    with none."""
     groups = []
     for g in (vm or {}).get("portGroups") or []:
         if not isinstance(g, dict):
             continue
-        off = g.get("offset") if isinstance(g.get("offset"), int) else 0
+        off = g.get("offset") if isinstance(g.get("offset"), int) and not dedicated else 0
         ports = []
         for p in g.get("ports") or []:
             n = p.get("port") if isinstance(p, dict) else None
@@ -1598,12 +1649,18 @@ def connect(args):
                 info["stopsAt"] = w["expiresAt"]
             break
         # Its port groups are published on the same host, each port at its
-        # number plus the group's offset.
+        # number plus the group's offset; on its own (dedicated) address at
+        # their real numbers.
         try:
             spec_w = next((x for x in workspace_workloads(tok) if x.get("id") == args.id), None)
         except Problem:
             spec_w = None
-        groups = group_addresses((spec_w or {}).get("vm"), (info.get("ssh") or {}).get("host", "").strip("[]"))
+        spec_vm = (spec_w or {}).get("vm") if isinstance((spec_w or {}).get("vm"), dict) else {}
+        outside = ((live.get("addresses") or {}).get("public") or {})
+        dedicated = outside.get("mode") == "dedicated" or bool(spec_vm.get("publicAddress"))
+        host = (outside.get("host") or spec_vm.get("publicAddress") or "") if dedicated else \
+            (info.get("ssh") or {}).get("host", "")
+        groups = group_addresses(spec_vm, host.strip("[]"), dedicated=dedicated)
         if groups:
             info["portGroups"] = groups
         # its fixed private address, for the workspace's machines its reachableFrom lets in (every port)
@@ -1612,6 +1669,9 @@ def connect(args):
         # its public address, and why nothing outside connects when its settings say so
         info.update(public_fields(spec_w, live))
         vm = (spec_w or {}).get("vm") if isinstance((spec_w or {}).get("vm"), dict) else {}
+        rdp = rdp_note(spec_w, live, None)
+        if rdp:
+            info["remoteDesktop"] = rdp
         if spec_w and not info.get("ssh"):
             if vm.get("public") is False:
                 info["outside"] = OFF_NOTE.format(wid=args.id)
@@ -1839,6 +1899,9 @@ def public(args):
         view.update({k: v for k, v in public_fields(w, live).items() if k == "publicAddress"})
         if (live.get("addresses") or {}).get("public"):
             view["outside"] = live["addresses"]["public"]
+        rdp = rdp_note(w, live, ws.get("publicSwitch"))
+        if rdp:
+            view["remoteDesktop"] = rdp
         out(view)
         return
     if not args.yes:
@@ -1847,6 +1910,8 @@ def public(args):
         if on and not allow and turns_public_on_open(vm, {"public": True}):
             nxt += ("; with no networks named everyone may connect (0.0.0.0/0), so ask which networks to name with "
                     "--allow")
+        if off and is_on:
+            nxt += f"; tell them too that {off_loss(vm)}"
         raise Problem("changing a machine's public address needs --yes", nxt, EXIT_OTHER)
     if off:
         if not is_on:
@@ -1857,19 +1922,28 @@ def public(args):
                           PUBLIC_ADDRESS["public_switch_off"][2], EXIT_USER)
         patch_workload(args.id, {"vm": {"public": False}}, tok)
         out({"id": args.id, "public": False, "allowCIDRs": vm.get("allowCIDRs") or [],
+             "note": off_loss(vm)[0].upper() + off_loss(vm)[1:],
              "next": f"nothing outside the workspace connects now; llc.py exec {args.id} and its screen still work"})
         return
     changes = {} if is_on else {"public": True}
     if allow:
         changes["allowCIDRs"] = allow
+    # a desktop on already: its Remote Desktop may still be unpublished (made before the switch)
+    rdp = None
+    if is_on and w.get("type") in DESKTOP_MACHINES:
+        live = next((x for x in request("GET", "/v1/status", token=tok).get("workloads", [])
+                     if x.get("id") == args.id), {})
+        rdp = rdp_note(w, live, ws.get("publicSwitch"), unsure=True)
     if not changes or (allow and allow == vm.get("allowCIDRs") and is_on):
         kept = vm.get("allowCIDRs") or []
         out({"id": args.id, "public": True, "already": "on", "allowCIDRs": kept,
-             **({} if kept else {"note": CLOSED_NOTE.format(wid=args.id)})})
+             **({} if kept else {"note": CLOSED_NOTE.format(wid=args.id)}),
+             **({"remoteDesktop": rdp} if rdp else {})})
         return
     patch_workload(args.id, {"vm": changes}, tok)
     answer = {"id": args.id, "public": True, "allowCIDRs": allow or vm.get("allowCIDRs") or [],
-              "next": f"llc.py connect {args.id} shows its addresses once they answer"}
+              "next": f"llc.py connect {args.id} shows its addresses once they answer",
+              **({"remoteDesktop": rdp} if rdp else {})}
     if turns_public_on_open(vm, changes):
         answer["allowCIDRs"] = OPEN_TO_ALL
         answer["note"] = open_note(args.id)

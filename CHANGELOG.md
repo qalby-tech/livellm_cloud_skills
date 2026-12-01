@@ -22,6 +22,14 @@ Claude Code users get the update only when the version changes.
   `public_address_cap` tell the user and stop; `public_ports_taken` asks for
   other numbers or a Dynamic group; none is sent again unchanged. A
   `publicAddress` in a file is refused before sending.
+- `public ID --off` names what Off gives up before the user agrees and in its
+  answer: the machine's own address (another account may get it after a day)
+  or its port numbers on a shared address, and a mirrored group's numbers.
+- A desktop machine made before Public could be set reads on, but its Remote
+  Desktop isn't published: `public` and `connect` say so in `remoteDesktop`,
+  with the way to publish it (Off, then On).
+- `connect`'s `portGroups` give a group its real numbers on a machine's own
+  address (offset 0), as `addresses` does.
 - references/machines.md "Its public address". Needs LiveLLM API 0.97 or
   newer; on an older one a public setting is refused before anything is sent.
 

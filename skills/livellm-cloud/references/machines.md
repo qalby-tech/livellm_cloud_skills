@@ -506,6 +506,20 @@ python3 scripts/llc.py public ci-box --off --yes
 user agreed (`--yes`). A set takes it in the vm block, `{"vm": {"public":
 true}}`. Off keeps the allowed networks for the next time it is on.
 
+**Before the user agrees to Off, tell them what it gives up** (`--off`
+without `--yes` names it in `next`): a machine with its own `publicAddress`
+lets it go, and it may go to another account after a day; turned on again it
+may get another address, or none (`public_address_none_left`). On a shared
+address its ports get new numbers when it is on again, and a mirrored port
+group's numbers may be taken meanwhile (`public_ports_taken`).
+
+**A desktop machine made before Public could be set** reads `"public": true`
+but its Remote Desktop (3389) isn't published from outside: only turning
+Public on publishes it. `public ID` and `connect` say so in `remoteDesktop`,
+and `--on` answers `already` for it. To publish it, with the user's agreement
+(and what Off gives up, above): `public ID --off --yes`, then `public ID --on
+--yes`. Where `publicSwitch` is false it can't be published yet.
+
 **Turning it on with no networks named lets everyone in** (`0.0.0.0/0`): a
 create with `"public": true`, or off to on, while `allowCIDRs` is empty. The
 answer says so in `note`. Name the user's networks (`--allow`, or
@@ -517,7 +531,8 @@ connects until networks are named.
 LiveLLM gives each machine one (kept while Public is on, stopped or not),
 else the shared one. LiveLLM picks it: never put it in a file. `ls`,
 `connect` and `public` show it; `connect`'s `addresses` has every published
-port. `whoami` shows `publicSwitch` (whether Public can be off here) and
+port. On its own address a port group answers at its real numbers (`offset`
+0 in `connect`'s `portGroups`). `whoami` shows `publicSwitch` (whether Public can be off here) and
 `publicAvailable` (false: no address is free for this account now).
 
 | Refusal | What to do |
